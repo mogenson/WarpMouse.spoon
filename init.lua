@@ -14,6 +14,7 @@ local newMouseEvent <const> = hs.eventtap.event.newMouseEvent
 WarpMouse.logger            = hs.logger.new(WarpMouse.name)
 WarpMouse.margin            = 2
 WarpMouse.reverseScreens    = false
+WarpMouse.cooldown          = 0.05
 
 -- a global variable that PaperWM can use to disable the eventtap while Mission Control is open
 _WarpMouseEventTap          = nil
@@ -70,24 +71,62 @@ function WarpMouse:start()
     self.logger.f("Starting with screens from left to right: %s",
         hs.inspect(self.screens))
 
+    self._last_index = nil
+    self._warping = false
+
+    local function begin_warp(target_index)
+        self._warping = true
+        self._last_index = target_index
+        if self._warp_timer then self._warp_timer:stop() end
+        self._warp_timer = hs.timer.doAfter(self.cooldown, function()
+            self._warping = false
+        end)
+    end
+
     _WarpMouseEventTap = hs.eventtap.new({
         eventTypes.mouseMoved,
         eventTypes.leftMouseDragged,
         eventTypes.rightMouseDragged,
     }, function(event)
+        if self._warping then return end
+
         local cursor = event:location()
-        local index, frame = get_screen(cursor, self.screens)
+        local ok, index, frame = pcall(get_screen, cursor, self.screens)
+        if not ok then return end
+
+        -- Left/right edge: intentional warp to adjacent screen.
         if cursor.x == frame.x then
             local left_frame = self.screens[index - 1]
             if left_frame then
+                begin_warp(index - 1)
                 warp(cursor, { x = left_frame.x2 - self.margin, y = relative_y(cursor.y, frame, left_frame) })
             end
+            self._last_index = self._last_index or index
+            return
         elseif cursor.x > frame.x2 - 0.5 and cursor.x <= frame.x2 then
             local right_frame = self.screens[index + 1]
             if right_frame then
+                begin_warp(index + 1)
                 warp(cursor, { x = right_frame.x + self.margin, y = relative_y(cursor.y, frame, right_frame) })
             end
+            self._last_index = self._last_index or index
+            return
         end
+
+        -- Detect unwanted vertical transition: screen changed without a
+        -- horizontal edge warp.  Push cursor back to the previous screen.
+        if self._last_index and self._last_index ~= index then
+            local prev_frame = self.screens[self._last_index]
+            if prev_frame then
+                local cy = math.max(prev_frame.y + self.margin, math.min(cursor.y, prev_frame.y2 - self.margin))
+                local cx = math.max(prev_frame.x + self.margin, math.min(cursor.x, prev_frame.x2 - self.margin))
+                begin_warp(self._last_index)
+                warp(cursor, { x = cx, y = cy })
+                return
+            end
+        end
+
+        self._last_index = index
     end):start()
 
     self.screen_watcher = hs.screen.watcher.new(function()
@@ -111,7 +150,14 @@ function WarpMouse:stop()
         self.screen_watcher = nil
     end
 
+    if self._warp_timer then
+        self._warp_timer:stop()
+        self._warp_timer = nil
+    end
+
     self.screens = nil
+    self._last_index = nil
+    self._warping = false
 end
 
 return WarpMouse
