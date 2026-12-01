@@ -63,9 +63,13 @@ function WarpMouse:start()
 
     -- sort list by screen frame top to bottom (or bottom to top if reversed)
     -- use frame coordinates instead of screen:position(), which returns nil for
-    -- screens that only touch at a corner
+    -- screens that only touch at a corner. break ties on x so the order is
+    -- deterministic when screens share a top edge
     local reverse = self.reverseScreens and -1 or 1
     table.sort(self.screens, function(a, b)
+        if a.y == b.y then
+            return reverse * a.x < reverse * b.x
+        end
         return reverse * a.y < reverse * b.y
     end)
 
