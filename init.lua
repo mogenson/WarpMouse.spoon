@@ -57,15 +57,21 @@ end
 function WarpMouse:start()
     self.screens = hs.screen.allScreens()
 
-    local reverse = self.reverseScreens and -1 or 1
-    table.sort(self.screens, function(a, b)
-        -- sort list by screen postion top to bottom
-        return reverse * select(2, a:position()) < select(2, b:position())
-    end)
-
     for i, screen in ipairs(self.screens) do
         self.screens[i] = screen:fullFrame()
     end
+
+    -- sort list by screen frame top to bottom (or bottom to top if reversed)
+    -- use frame coordinates instead of screen:position(), which returns nil for
+    -- screens that only touch at a corner. break ties on x so the order is
+    -- deterministic when screens share a top edge
+    local reverse = self.reverseScreens and -1 or 1
+    table.sort(self.screens, function(a, b)
+        if a.y == b.y then
+            return reverse * a.x < reverse * b.x
+        end
+        return reverse * a.y < reverse * b.y
+    end)
 
     self.logger.f("Starting with screens from left to right: %s",
         hs.inspect(self.screens))
